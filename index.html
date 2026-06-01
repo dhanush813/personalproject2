@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HVAC Workspace Converter</title>
+    <!-- React and Babel -->
+    <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+    <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+    <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+    
+    <style>
+        :root {
+            --bg:      oklch(99% 0.002 240);
+            --surface: oklch(100% 0 0);
+            --fg:      oklch(18% 0.012 250);
+            --muted:   oklch(54% 0.012 250);
+            --border:  oklch(92% 0.005 250);
+            --accent:  oklch(58% 0.18 255);
+
+            --font-display: -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
+            --font-body:    -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
+            --radius-sm: 6px;
+            --radius-md: 10px;
+            --radius-lg: 16px;
+            --transition: 0.2s ease;
+        }
+
+        [data-theme="dark"] {
+            --bg:      oklch(18% 0.012 250);
+            --surface: oklch(22% 0.012 250);
+            --fg:      oklch(98% 0.002 240);
+            --muted:   oklch(65% 0.012 250);
+            --border:  oklch(28% 0.012 250);
+            --accent:  oklch(65% 0.18 255);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            background-color: var(--bg);
+            color: var(--fg);
+            font-family: var(--font-body);
+            -webkit-font-smoothing: antialiased;
+            overflow: hidden;
+        }
+
+        input::-webkit-outer-spin-button,
+        input::-webkit-inner-spin-button {
+            -webkit-appearance: none;
+            margin: 0;
+        }
+
+        input[type=number] {
+            -moz-appearance: textfield;
+        }
+
+        input:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 2px oklch(from var(--accent) l c h / 0.1);
+        }
+
+        h1, h2, h3 {
+            font-family: var(--font-display);
+            font-weight: 600;
+            letter-spacing: -0.02em;
+        }
+
+        #root {
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* Split Pane Styles */
+        .split-container {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+            position: relative;
+            user-select: none;
+        }
+
+        .divider {
+            width: 8px;
+            cursor: ew-resize;
+            background: var(--border);
+            position: relative;
+            transition: background 0.2s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .divider:hover, .divider.active {
+            background: var(--accent);
+        }
+
+        .divider-handle {
+            width: 4px;
+            height: 40px;
+            background: var(--surface);
+            border-radius: 2px;
+            border: 1px solid var(--border);
+        }
+
+        .divider::after {
+            content: "";
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 20px;
+            height: 40px;
+            background: var(--accent);
+            border-radius: 10px;
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+
+        .divider:hover::after, .divider.active::after {
+            opacity: 0.1;
+        }
+
+        /* Hide scrollbars */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        /* Active feedback for buttons */
+        button:active {
+            transform: scale(0.96);
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useCallback, useRef } = React;
+
+        // --- Constants & Logic ---
+        
+        const CATEGORIES = {
+            POWER: 'Power',
+            LENGTH: 'Length',
+            AIRFLOW: 'Airflow',
+            PRESSURE: 'Pressure',
+            TEMPERATURE: 'Temperature',
+            VELOCITY: 'Velocity',
+            ENERGY: 'Energy/BTU'
+        };
+
+        const UNITS = {
+            [CATEGORIES.POWER]: [
+                { id: 'ton', label: 'Ton', symbol: 'RT' },
+                { id: 'kw', label: 'Kilowatt', symbol: 'kW' },
+                { id: 'btu_h', label: 'BTU/h', symbol: 'BTU/h' }
+            ],
+            [CATEGORIES.LENGTH]: [
+                { id: 'in', label: 'Inch', symbol: 'in' },
+                { id: 'ft', label: 'Feet', symbol: 'ft' },
+                { id: 'mm', label: 'Millimeter', symbol: 'mm' }
+                // Meter removed per user request
+            ],
+            [CATEGORIES.AIRFLOW]: [
+                { id: 'cfm', label: 'CFM', symbol: 'ft³/min' },
+                { id: 'm3h', label: 'm³/h', symbol: 'm³/h' },
+                { id: 'ls', label: 'L/s', symbol: 'L/s' }
+            ],
+            [CATEGORIES.PRESSURE]: [
+                { id: 'inwg', label: 'inWg', symbol: 'inH₂O' },
+                { id: 'psi', label: 'PSI', symbol: 'psi' },
+                { id: 'pa', label: 'Pascal', symbol: 'Pa' },
+                { id: 'bar', label: 'Bar', symbol: 'bar' }
+            ],
+            [CATEGORIES.TEMPERATURE]: [
+                { id: 'c', label: 'Celsius', symbol: '°C' },
+                { id: 'f', label: 'Fahrenheit', symbol: '°F' }
+            ],
+            [CATEGORIES.VELOCITY]: [
+                { id: 'fpm', label: 'FPM', symbol: 'ft/min' },
+                { id: 'ms', label: 'm/s', symbol: 'm/s' }
+            ]
+        };
+
+        const CONVERSIONS = {
+            SCIENTIFIC: {
+                ton_to_kw: 3.5168525,
+                btu_h_to_kw: 0.000293071,
+                in_to_mm: 25.4,
+                ft_to_mm: 304.8,
+                cfm_to_m3h: 1.69901,
+                cfm_to_ls: 0.4719,
+                inwg_to_pa: 248.84,
+                psi_to_pa: 6894.76,
+                bar_to_pa: 100000,
+                fpm_to_ms: 0.00508
+            },
+            FIELD: {
+                ton_to_kw: 3.5,
+                btu_h_to_kw: 0.000293,
+                in_to_mm: 25,
+                ft_to_mm: 300,
+                cfm_to_m3h: 1.7,
+                cfm_to_ls: 0.47,
+                inwg_to_pa: 250,
+                psi_to_pa: 7000,
+                bar_to_pa: 100000,
+                fpm_to_ms: 0.005
+            }
+        };
+
+        // --- Components ---
+
+        const App = () => {
+            const [mode, setMode] = useState('FIELD');
+            const [theme, setTheme] = useState('light');
+            const [leftWidth, setLeftWidth] = useState(70); // % width of left pane
+            const isResizing = useRef(false);
+
+            useEffect(() => {
+                const savedTheme = localStorage.getItem('hvac_theme');
+                if (savedTheme) setTheme(savedTheme);
+
+                const savedMode = localStorage.getItem('hvac_mode');
+                if (savedMode) setMode(savedMode);
+                
+                const savedSlider = localStorage.getItem('hvac_slider_v2');
+                if (savedSlider) setLeftWidth(parseFloat(savedSlider));
+            }, []);
+
+            useEffect(() => {
+                document.documentElement.setAttribute('data-theme', theme);
+                localStorage.setItem('hvac_theme', theme);
+            }, [theme]);
+
+            useEffect(() => {
+                localStorage.setItem('hvac_mode', mode);
+            }, [mode]);
+
+            useEffect(() => {
+                localStorage.setItem('hvac_slider_v2', leftWidth);
+            }, [leftWidth]);
+
+            const startResizing = useCallback((e) => {
+                isResizing.current = true;
+                document.addEventListener('mousemove', handleMouseMove);
+                document.addEventListener('mouseup', stopResizing);
+                document.body.style.cursor = 'ew-resize';
+            }, []);
+
+            const stopResizing = useCallback(() => {
+                isResizing.current = false;
+                document.removeEventListener('mousemove', handleMouseMove);
+                document.removeEventListener('mouseup', stopResizing);
+                document.body.style.cursor = 'default';
+            }, []);
+
+            const handleMouseMove = useCallback((e) => {
+                if (!isResizing.current) return;
+                const newWidth = (e.clientX / window.innerWidth) * 100;
+                if (newWidth > 20 && newWidth < 80) {
+                    setLeftWidth(newWidth);
+                }
+            }, []);
+
+            const toggleTheme = () => setTheme(prev => prev === 'light' ? 'dark' : 'light');
+
+            return (
+                <div id="root">
+                    <Header mode={mode} setMode={setMode} theme={theme} toggleTheme={toggleTheme} />
+                    <div className="split-container">
+                        <div className="no-scrollbar" style={{...appStyles.pane, width: `${leftWidth}%`, background: 'var(--bg)'}}>
+                            <MainContent mode={mode} />
+                        </div>
+                        <div 
+                            className={`divider ${isResizing.current ? 'active' : ''}`} 
+                            onMouseDown={startResizing}
+                        >
+                            <div className="divider-handle"></div>
+                        </div>
+                        <div className="no-scrollbar" style={{...appStyles.pane, width: `${100 - leftWidth}%`, borderLeft: '1px solid var(--border)'}}>
+                            <Calculator />
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const Header = ({ mode, setMode, theme, toggleTheme }) => (
+            <header style={headerStyles.container}>
+                <div style={headerStyles.logo}>
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{marginRight: '12px', color: 'var(--accent)'}}><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+                    <h1>HVAC Workspace</h1>
+                </div>
+                <div style={headerStyles.controls}>
+                    <div style={headerStyles.toggleContainer}>
+                        <button 
+                            onClick={() => setMode('FIELD')}
+                            style={{...headerStyles.toggleBtn, ...(mode === 'FIELD' ? headerStyles.toggleBtnActive : {})}}
+                        >Field</button>
+                        <button 
+                            onClick={() => setMode('SCIENTIFIC')}
+                            style={{...headerStyles.toggleBtn, ...(mode === 'SCIENTIFIC' ? headerStyles.toggleBtnActive : {})}}
+                        >Scientific</button>
+                    </div>
+                    <button onClick={toggleTheme} style={headerStyles.themeBtn}>
+                        {theme === 'light' ? '🌙' : '☀️'}
+                    </button>
+                </div>
+            </header>
+        );
+
+        const Calculator = () => {
+            const [display, setDisplay] = useState('0');
+            const [equation, setEquation] = useState('');
+            const [shouldReset, setShouldReset] = useState(false);
+            const [isCopied, setIsCopied] = useState(false);
+            const [activeKey, setActiveKey] = useState(null);
+
+            useEffect(() => {
+                const handleTransfer = (e) => {
+                    const val = e.detail;
+                    if (val !== '' && !isNaN(val)) {
+                        setDisplay(String(val));
+                        setShouldReset(true);
+                    }
+                };
+                window.addEventListener('hvac-calc-transfer', handleTransfer);
+                return () => window.removeEventListener('hvac-calc-transfer', handleTransfer);
+            }, []);
+
+            const triggerVisual = (key) => {
+                setActiveKey(key);
+                setTimeout(() => setActiveKey(null), 100);
+            };
+
+            const handleNum = useCallback((num) => {
+                setDisplay(prev => {
+                    if (prev === '0' || shouldReset) {
+                        setShouldReset(false);
+                        return num;
+                    }
+                    return prev + num;
+                });
+            }, [shouldReset]);
+
+            const handleOp = useCallback((op) => {
+                if (equation && !shouldReset) {
+                    try {
+                        const fullEquation = equation + display;
+                        const result = eval(fullEquation.replace(/[^-+*/0-9.]/g, ''));
+                        const rounded = String(Math.round(result * 100000) / 100000);
+                        setDisplay(rounded);
+                        setEquation(rounded + ' ' + op + ' ');
+                    } catch (e) {
+                        setEquation(display + ' ' + op + ' ');
+                    }
+                } else {
+                    setEquation(display + ' ' + op + ' ');
+                }
+                setShouldReset(true);
+            }, [display, equation, shouldReset]);
+
+            const handleClear = useCallback(() => {
+                setDisplay('0');
+                setEquation('');
+            }, []);
+
+            const handleEqual = useCallback(() => {
+                try {
+                    const fullEquation = equation + display;
+                    const result = eval(fullEquation.replace(/[^-+*/0-9.]/g, ''));
+                    setDisplay(String(Math.round(result * 100000) / 100000));
+                    setEquation('');
+                    setShouldReset(true);
+                } catch (e) {
+                    setDisplay('Error');
+                }
+            }, [equation, display]);
+
+            useEffect(() => {
+                const handleKeyDown = (e) => {
+                    if (document.activeElement.tagName === 'INPUT') return;
+
+                    const key = e.key;
+                    if (/[0-9.]/.test(key)) {
+                        e.preventDefault();
+                        handleNum(key);
+                        triggerVisual(key);
+                    } else if (['+', '-', '*', '/'].includes(key)) {
+                        e.preventDefault();
+                        handleOp(key === '*' ? '*' : key);
+                        triggerVisual(key === '*' ? '*' : key);
+                    } else if (key === 'Enter' || key === '=') {
+                        e.preventDefault();
+                        handleEqual();
+                        triggerVisual('=');
+                    } else if (key === 'Escape') {
+                        e.preventDefault();
+                        handleClear();
+                        triggerVisual('C');
+                    } else if (key === 'Backspace') {
+                        e.preventDefault();
+                        setDisplay(prev => prev.length > 1 ? prev.slice(0, -1) : '0');
+                    }
+                };
+
+                window.addEventListener('keydown', handleKeyDown);
+                return () => window.removeEventListener('keydown', handleKeyDown);
+            }, [handleNum, handleOp, handleEqual, handleClear]);
+
+            const copyToClipboard = () => {
+                navigator.clipboard.writeText(display);
+                setIsCopied(true);
+                setTimeout(() => setIsCopied(false), 1500);
+            };
+
+            const getBtnStyle = (key, isOp = false) => {
+                const base = isOp ? calcStyles.btnOp : calcStyles.btn;
+                if (activeKey === key) {
+                    return { ...base, transform: 'scale(0.95)', filter: 'brightness(0.9)', boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.1)' };
+                }
+                return base;
+            };
+
+            return (
+                <div style={calcStyles.container}>
+                    <div style={calcStyles.displayWrapper}>
+                        <div style={calcStyles.equation}>{equation}</div>
+                        <div style={calcStyles.display}>
+                            <span>{display}</span>
+                            <button onClick={copyToClipboard} style={{...calcStyles.copyBtn, color: isCopied ? 'var(--accent)' : 'var(--muted)'}} title="Copy to clipboard">
+                                {isCopied ? (
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>
+                                ) : (
+                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+                                )}
+                            </button>
+                        </div>
+                    </div>
+                    <div style={calcStyles.grid}>
+                        <button onClick={handleClear} style={{...getBtnStyle('C'), gridColumn: 'span 2', color: 'var(--accent)'}}>C</button>
+                        <button onClick={() => handleOp('/')} style={getBtnStyle('/', true)}>/</button>
+                        <button onClick={() => handleOp('*')} style={getBtnStyle('*', true)}>×</button>
+                        
+                        {[7,8,9].map(n => <button key={n} onClick={() => handleNum(String(n))} style={getBtnStyle(String(n))}>{n}</button>)}
+                        <button onClick={() => handleOp('-')} style={getBtnStyle('-', true)}>-</button>
+                        
+                        {[4,5,6].map(n => <button key={n} onClick={() => handleNum(String(n))} style={getBtnStyle(String(n))}>{n}</button>)}
+                        <button onClick={() => handleOp('+')} style={getBtnStyle('+', true)}>+</button>
+                        
+                        {[1,2,3].map(n => <button key={n} onClick={() => handleNum(String(n))} style={getBtnStyle(String(n))}>{n}</button>)}
+                        <button onClick={handleEqual} style={{...getBtnStyle('=', true), gridRow: 'span 2'}}>=</button>
+                        
+                        <button onClick={() => handleNum('0')} style={{...getBtnStyle('0'), gridColumn: 'span 2'}}>0</button>
+                        <button onClick={() => handleNum('.')} style={getBtnStyle('.')}>.</button>
+                    </div>
+                </div>
+            );
+        };
+
+        const MainContent = ({ mode }) => (
+            <main style={mainStyles.container}>
+                <div style={mainStyles.grid}>
+                    {Object.keys(UNITS).map(category => (
+                        <CategoryCard 
+                            key={category} 
+                            category={category} 
+                            units={UNITS[category]} 
+                            mode={mode}
+                        />
+                    ))}
+                </div>
+            </main>
+        );
+
+        const CategoryCard = ({ category, units, mode }) => {
+            const [values, setValues] = useState({});
+            const [activeTransfer, setActiveTransfer] = useState(null);
+
+            const handleTransfer = (id, val) => {
+                if (val === '' || isNaN(val)) return;
+                window.dispatchEvent(new CustomEvent('hvac-calc-transfer', { detail: val }));
+                setActiveTransfer(id);
+                setTimeout(() => setActiveTransfer(null), 1000);
+            };
+
+            const convert = (id, val, targetId) => {
+                if (val === '' || isNaN(val)) return '';
+                const numVal = parseFloat(val);
+                const c = CONVERSIONS[mode];
+
+                if (category === CATEGORIES.POWER) {
+                    let kw;
+                    if (id === 'ton') kw = numVal * c.ton_to_kw;
+                    else if (id === 'btu_h') kw = numVal * c.btu_h_to_kw;
+                    else kw = numVal;
+                    if (targetId === 'ton') return (kw / c.ton_to_kw);
+                    if (targetId === 'btu_h') return (kw / c.btu_h_to_kw);
+                    return kw;
+                }
+
+                if (category === CATEGORIES.LENGTH) {
+                    let mm;
+                    if (id === 'in') mm = numVal * c.in_to_mm;
+                    else if (id === 'ft') mm = numVal * c.ft_to_mm;
+                    else mm = numVal;
+                    if (targetId === 'in') return (mm / c.in_to_mm);
+                    if (targetId === 'ft') return (mm / c.ft_to_mm);
+                    return mm;
+                }
+
+                if (category === CATEGORIES.AIRFLOW) {
+                    let cfm;
+                    if (id === 'm3h') cfm = numVal / c.cfm_to_m3h;
+                    else if (id === 'ls') cfm = numVal / c.cfm_to_ls;
+                    else cfm = numVal;
+                    if (targetId === 'm3h') return (cfm * c.cfm_to_m3h);
+                    if (targetId === 'ls') return (cfm * c.cfm_to_ls);
+                    return cfm;
+                }
+
+                if (category === CATEGORIES.PRESSURE) {
+                    let pa;
+                    if (id === 'inwg') pa = numVal * c.inwg_to_pa;
+                    else if (id === 'psi') pa = numVal * c.psi_to_pa;
+                    else if (id === 'bar') pa = numVal * c.bar_to_pa;
+                    else pa = numVal;
+                    if (targetId === 'inwg') return (pa / c.inwg_to_pa);
+                    if (targetId === 'psi') return (pa / c.psi_to_pa);
+                    if (targetId === 'bar') return (pa / c.bar_to_pa);
+                    return pa;
+                }
+
+                if (category === CATEGORIES.TEMPERATURE) {
+                    if (id === 'c') {
+                        if (targetId === 'f') return (numVal * 9/5) + 32;
+                        return numVal;
+                    } else {
+                        if (targetId === 'c') return (numVal - 32) * 5/9;
+                        return numVal;
+                    }
+                }
+
+                if (category === CATEGORIES.VELOCITY) {
+                    let fpm;
+                    if (id === 'ms') fpm = numVal / c.fpm_to_ms;
+                    else fpm = numVal;
+                    if (targetId === 'ms') return (fpm * c.fpm_to_ms);
+                    return fpm;
+                }
+                return numVal;
+            };
+
+            const handleChange = (id, val) => {
+                const newValues = { [id]: val };
+                units.forEach(u => {
+                    if (u.id !== id) {
+                        const converted = convert(id, val, u.id);
+                        newValues[u.id] = converted === '' ? '' : (Math.round(converted * 1000) / 1000).toString();
+                    }
+                });
+                setValues(newValues);
+            };
+
+            return (
+                <div style={cardStyles.container}>
+                    <h3 style={cardStyles.title}>{category}</h3>
+                    <div style={cardStyles.inputList}>
+                        {units.map(unit => (
+                            <div key={unit.id} style={cardStyles.inputGroup}>
+                                <label style={cardStyles.label}>{unit.label}</label>
+                                <div style={cardStyles.inputWrapper}>
+                                    <input 
+                                        type="number" 
+                                        value={values[unit.id] || ''} 
+                                        onChange={(e) => handleChange(unit.id, e.target.value)}
+                                        placeholder="0"
+                                        style={cardStyles.input}
+                                    />
+                                    <span style={cardStyles.symbol}>{unit.symbol}</span>
+                                    <button 
+                                        onClick={() => handleTransfer(unit.id, values[unit.id])}
+                                        style={{...cardStyles.calcTransferBtn, color: activeTransfer === unit.id ? 'var(--accent)' : 'var(--muted)'}}
+                                        title="Send to calculator"
+                                    >
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="2" width="16" height="20" rx="2" ry="2"></rect><line x1="8" y1="6" x2="16" y2="6"></line><line x1="16" y1="14" x2="16" y2="18"></line><line x1="8" y1="10" x2="8" y2="10"></line><line x1="12" y1="10" x2="12" y2="10"></line><line x1="16" y1="10" x2="16" y2="10"></line><line x1="8" y1="14" x2="8" y2="14"></line><line x1="12" y1="14" x2="12" y2="14"></line><line x1="8" y1="18" x2="8" y2="18"></line><line x1="12" y1="18" x2="12" y2="18"></line></svg>
+                                    </button>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            );
+        };
+
+        // --- Styles ---
+
+        const appStyles = {
+            pane: {
+                height: '100%',
+                overflowY: 'auto',
+                transition: 'width 0.1s linear',
+                flexShrink: 0,
+                flexGrow: 0,
+            }
+        };
+
+        const headerStyles = {
+            container: {
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                padding: '16px 24px',
+                background: 'var(--surface)',
+                borderBottom: '1px solid var(--border)',
+                zIndex: 10,
+            },
+            logo: { display: 'flex', alignItems: 'center' },
+            controls: { display: 'flex', alignItems: 'center', gap: '16px' },
+            toggleContainer: {
+                display: 'flex',
+                background: 'var(--bg)',
+                padding: '3px',
+                borderRadius: '8px',
+                border: '1px solid var(--border)',
+            },
+            toggleBtn: {
+                padding: '6px 12px',
+                border: 'none',
+                background: 'transparent',
+                cursor: 'pointer',
+                borderRadius: '6px',
+                fontSize: '13px',
+                fontWeight: '500',
+                color: 'var(--muted)',
+                transition: 'var(--transition)',
+            },
+            toggleBtnActive: {
+                background: 'var(--surface)',
+                color: 'var(--fg)',
+                boxShadow: '0 1px 3px rgba(0,0,0,0.1)',
+            },
+            themeBtn: {
+                background: 'transparent',
+                border: 'none',
+                fontSize: '18px',
+                cursor: 'pointer',
+                padding: '4px',
+                borderRadius: '50%',
+                transition: 'var(--transition)',
+            }
+        };
+
+        const calcStyles = {
+            container: {
+                padding: '40px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '24px',
+                height: '100%',
+                background: 'var(--surface)',
+                minWidth: '280px',
+            },
+            displayWrapper: {
+                background: 'var(--bg)',
+                padding: '20px',
+                borderRadius: 'var(--radius-md)',
+                border: '1px solid var(--border)',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-end',
+                gap: '4px',
+            },
+            equation: {
+                fontSize: '13px',
+                color: 'var(--muted)',
+                height: '1.2em',
+                fontFamily: 'ui-monospace, monospace',
+            },
+            display: {
+                fontSize: '32px',
+                fontWeight: '600',
+                fontFamily: 'ui-monospace, monospace',
+                width: '100%',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+            },
+            copyBtn: {
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--muted)',
+                cursor: 'pointer',
+                padding: '4px',
+                borderRadius: '4px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                transition: 'var(--transition)',
+            },
+            grid: {
+                display: 'grid',
+                gridTemplateColumns: 'repeat(4, 1fr)',
+                gap: '12px',
+            },
+            btn: {
+                padding: '16px',
+                fontSize: '18px',
+                fontWeight: '500',
+                borderRadius: 'var(--radius-sm)',
+                border: '1px solid var(--border)',
+                background: 'var(--bg)',
+                color: 'var(--fg)',
+                cursor: 'pointer',
+                transition: 'var(--transition)',
+                outline: 'none',
+            },
+            btnOp: {
+                padding: '16px',
+                fontSize: '18px',
+                fontWeight: '600',
+                borderRadius: 'var(--radius-sm)',
+                border: 'none',
+                background: 'var(--accent)',
+                color: 'white',
+                cursor: 'pointer',
+                transition: 'var(--transition)',
+                outline: 'none',
+            }
+        };
+
+        const mainStyles = {
+            container: {
+                padding: '32px',
+                height: '100%',
+            },
+            grid: {
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
+                gap: '24px',
+                maxWidth: '1200px',
+                margin: '0 auto',
+            }
+        };
+
+        const cardStyles = {
+            container: {
+                background: 'var(--surface)',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius-md)',
+                padding: '20px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '16px',
+                boxShadow: '0 1px 2px rgba(0,0,0,0.02)',
+                transition: 'var(--transition)',
+            },
+            title: {
+                fontSize: '14px',
+                color: 'var(--muted)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.05em',
+            },
+            inputList: { display: 'flex', flexDirection: 'column', gap: '12px' },
+            inputGroup: { display: 'flex', flexDirection: 'column', gap: '6px' },
+            label: { fontSize: '12px', fontWeight: '500', color: 'var(--muted)' },
+            inputWrapper: { position: 'relative', display: 'flex', alignItems: 'center' },
+            input: {
+                width: '100%',
+                padding: '10px 12px',
+                paddingRight: '65px',
+                borderRadius: 'var(--radius-sm)',
+                border: '1px solid var(--border)',
+                background: 'var(--bg)',
+                color: 'var(--fg)',
+                fontSize: '15px',
+                fontFamily: 'ui-monospace, monospace',
+                outline: 'none',
+                transition: 'var(--transition)',
+            },
+            symbol: {
+                position: 'absolute',
+                right: '34px',
+                fontSize: '12px',
+                color: 'var(--muted)',
+                pointerEvents: 'none',
+            },
+            calcTransferBtn: {
+                position: 'absolute',
+                right: '6px',
+                background: 'transparent',
+                border: 'none',
+                color: 'var(--muted)',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                padding: '4px',
+                borderRadius: '4px',
+                transition: 'var(--transition)',
+            }
+        };
+
+        // Render
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
